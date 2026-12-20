@@ -1,4 +1,25 @@
 import os
+import subprocess
+import sys
+
+
+def ensure_requirements_installed():
+    """Check for required packages and install them from requirements/requirements.txt if missing."""
+    try:
+        import pandas  # noqa: F401
+        import openpyxl  # noqa: F401
+    except ImportError:
+        req_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements", "requirements.txt")
+        if not os.path.exists(req_path):
+            print(f"Error: Could not find '{req_path}'.")
+            sys.exit(1)
+
+        print("Missing required packages. Installing from requirements/requirements.txt...")
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", req_path])
+
+
+ensure_requirements_installed()
+
 import pandas as pd
 
 

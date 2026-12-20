@@ -24,7 +24,7 @@ Although not a direct part of the calculations, these details would be possible 
 * Whether the current generated is positive or negative (calculated by the program)
 
 
-rephrased readme to be edited later
+**=============rephrased readme to be edited later===========================================================**
 # Electrical Properties Calculations of Solids
 
 A tool for calculating the piezoelectric, pyroelectric, and ferroelectric properties of crystalline materials.

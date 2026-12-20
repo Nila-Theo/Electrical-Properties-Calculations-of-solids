@@ -9,7 +9,7 @@ Piezo, pyro and Ferroelectricity calculations for research of crystals.
 
 ### known parameters:
 *  The 3 dimensions of the crystals (given in any units but converted to cm for the calculations). Either w and l dimensions for the top phase area or the value of the area itself of the crystal can be given (at least one of them must be). The crystal's thickness would also be given as d (same direction as the laser ray and normal to the top phase area).
-* C_v (or C_p and the density of the crystal) given in any unit but converted to J/(K*(cm)^3)
+* heat capacity C_v (or C_p and the density of the crystal) given in any unit but converted to J/(K*(cm)^3)
 * Amplification of the electrical current during measurements. Since the current is amplified in order to be seen in our system, we need to divide the values by the amplification order to extract the true values of the current.
 * **possibly** the volt difference between active laser shoot equilibrium and no laser equilibrium (given in an excel file in any units of voltage but converted to Ampere to represent the current generated in the crystal).
 

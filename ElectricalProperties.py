@@ -1,3 +1,4 @@
+import importlib
 import os
 import subprocess
 import sys
@@ -16,6 +17,7 @@ def ensure_requirements_installed():
 
         print("Missing required packages. Installing from requirements/requirements.txt...")
         subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", req_path])
+        importlib.invalidate_caches()
 
 
 ensure_requirements_installed()
@@ -109,15 +111,14 @@ def get_volumetric_heat_capacity() -> float:
     mode = input("Provide (1) Volumetric C_v directly or (2) Specific C_p and density? [1/2]: ").strip()
 
     if mode == "1":
-        print("Supported units: J/(K*cm3), J/(K*m3)")
-        unit = input("Unit: ").strip()
+        unit_choice = input("Unit: (1) J/(K*cm^3) or (2) J/(K*m^3) [1/2]: ").strip()
         val = get_float_input("Volumetric heat capacity (C_v): ")
-        if unit == "J/(K*cm3)":
+        if unit_choice == "1":
             return val
-        elif unit == "J/(K*m3)":
+        elif unit_choice == "2":
             return val * 1e-6
         else:
-            raise ValueError("Unsupported C_v unit.")
+            raise ValueError("Invalid selection. Enter '1' or '2'.")
     elif mode == "2":
         cp = get_float_input("Specific heat capacity C_p [J/(g*K)]: ")
         density = get_float_input("Crystal density [g/cm^3]: ")

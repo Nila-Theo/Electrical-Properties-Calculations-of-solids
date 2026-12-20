@@ -14,7 +14,7 @@ Piezo, pyro and Ferroelectricity calculations for research of crystals.
 * **possibly** the volt difference between active laser shoot equilibrium and no laser equilibrium (given in an excel file in any units but converted to Amper to represent the current generated in the crystal).
 
 ### calculated parameters:
-* F_D (laser flux) calculated using this formula given by a reference with a known pyroelectric constant: (-3.9731*w*l)+3.0403  . w and l will be input in units of (cm)^2 and the flux Will be calculated to be with the units W/((cm)^2)
+* F_D (laser flux) calculated using this formula given by a reference with a known pyroelectric constant: (-3.9731* w*l)+3.0403  . w and l will be input in units of (cm)^2 and the flux Will be calculated to be with the units W/((cm)^2)
 * I (electrical current in Amper) - Calculated from either the volt difference parameter or either from an excel with the current vector given in Amper. Both lack the amplification correction when given.
 * pyroelectric coefficient marked as alpha in units of C/(K*(cm)^2) . Calculated from either the in plane or the out of plane formulas.
 

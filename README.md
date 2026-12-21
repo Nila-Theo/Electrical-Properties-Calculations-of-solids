@@ -27,7 +27,7 @@ All inputs, calculated results, and optional crystal metadata can be exported to
 
 - **Electrical current ($I$, in $\text{A}$):** Derived from either the voltage difference or an Excel current vector (both corrected for amplification). When using an Excel file, the program computes:
 
-  $$I = \bar{I}_{\text{laser on, eq}} - \bar{I}_{\text{laser off, eq}}$$
+$$I = \bar{I}_{\text{laser on, eq}} - \bar{I}_{\text{laser off, eq}}$$
 
   The absolute value $|I|$ is used to calculate $\alpha$, while the original sign is recorded in the output table.
 

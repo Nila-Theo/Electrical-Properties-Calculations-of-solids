@@ -10,7 +10,9 @@ def ensure_requirements_installed():
         import pandas  # noqa: F401
         import openpyxl  # noqa: F401
     except ImportError:
-        req_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements", "requirements.txt")
+        req_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "requirements", "requirements.txt"
+        )
         if not os.path.exists(req_path):
             print(f"Error: Could not find '{req_path}'.")
             sys.exit(1)
@@ -20,12 +22,16 @@ def ensure_requirements_installed():
         importlib.invalidate_caches()
 
 
-ensure_requirements_installed()
+# Only auto-install when running as a normal .py script (not a frozen .exe)
+if not getattr(sys, "frozen", False):
+    ensure_requirements_installed()
 
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
 import pandas as pd
 
 
-# --- Unit conversion helpers ---
+# --- Unit conversion tables ---
 LENGTH_TO_CM = {
     "cm": 1.0,
     "mm": 0.1,
@@ -36,17 +42,16 @@ LENGTH_TO_CM = {
 }
 
 AREA_TO_CM2 = {
-    "cm2": 1.0,
-    "mm2": 0.01,
-    "um2": 1e-8,
-    "m2": 1e4,
+    "cm^2": 1.0,
+    "mm^2": 0.01,
+    "um^2": 1e-8,
+    "m^2": 1e4,
 }
 
 VOLTAGE_TO_V = {
     "V": 1.0,
     "mV": 1e-3,
     "uV": 1e-6,
-    "µV": 1e-6,
     "nV": 1e-9,
 }
 
@@ -54,117 +59,28 @@ CURRENT_TO_A = {
     "A": 1.0,
     "mA": 1e-3,
     "uA": 1e-6,
-    "µA": 1e-6,
     "nA": 1e-9,
     "pA": 1e-12,
 }
 
 
-def convert_length_to_cm(value: float, unit: str) -> float:
-    unit = unit.strip()
-    if unit not in LENGTH_TO_CM:
-        raise ValueError(f"Unsupported length unit '{unit}'. Choose from: {list(LENGTH_TO_CM.keys())}")
-    return value * LENGTH_TO_CM[unit]
-
-
-def convert_area_to_cm2(value: float, unit: str) -> float:
-    unit = unit.strip().replace("^", "")
-    if unit not in AREA_TO_CM2:
-        raise ValueError(f"Unsupported area unit '{unit}'. Choose from: {list(AREA_TO_CM2.keys())}")
-    return value * AREA_TO_CM2[unit]
-
-
-def get_float_input(prompt: str) -> float:
-    while True:
-        try:
-            return float(input(prompt).strip())
-        except ValueError:
-            print("Invalid number. Please try again.")
-
-
-def get_dimensions():
-    """Collect crystal dimensions and return (w_cm, l_cm, area_cm2, d_cm)."""
-    print("\n--- Crystal Dimensions ---")
-    mode = input("Enter top face area using (1) width & length or (2) total area? [1/2]: ").strip()
-
-    if mode == "1":
-        unit = input("Length unit for width and length (cm, mm, um, m, in): ").strip()
-        w_cm = convert_length_to_cm(get_float_input("Width (w): "), unit)
-        l_cm = convert_length_to_cm(get_float_input("Length (l): "), unit)
-        area_cm2 = w_cm * l_cm
-    elif mode == "2":
-        unit = input("Area unit (cm2, mm2, um2, m2): ").strip()
-        area_cm2 = convert_area_to_cm2(get_float_input("Top face area (A): "), unit)
-        w_cm, l_cm = None, None
-    else:
-        raise ValueError("Invalid selection. Enter '1' or '2'.")
-
-    d_unit = input("Unit for thickness d (cm, mm, um, m, in): ").strip()
-    d_cm = convert_length_to_cm(get_float_input("Thickness (d, normal to top face): "), d_unit)
-
-    return w_cm, l_cm, area_cm2, d_cm
-
-
-def get_volumetric_heat_capacity() -> float:
-    """Return volumetric heat capacity C_v in J / (K * cm^3)."""
-    print("\n--- Heat Capacity ---")
-    mode = input("Provide (1) Volumetric C_v directly or (2) Specific C_p and density? [1/2]: ").strip()
-
-    if mode == "1":
-        unit_choice = input("Unit: (1) J/(K*cm^3) or (2) J/(K*m^3) [1/2]: ").strip()
-        val = get_float_input("Volumetric heat capacity (C_v): ")
-        if unit_choice == "1":
-            return val
-        elif unit_choice == "2":
-            return val * 1e-6
-        else:
-            raise ValueError("Invalid selection. Enter '1' or '2'.")
-    elif mode == "2":
-        cp = get_float_input("Specific heat capacity C_p [J/(g*K)]: ")
-        density = get_float_input("Crystal density [g/cm^3]: ")
-        return cp * density
-    else:
-        raise ValueError("Invalid selection. Enter '1' or '2'.")
+def parse_number(raw: str, field_name: str) -> float:
+    """Parse a float, supporting standard scientific notation (1e8) and caret notation (10^8)."""
+    s = raw.strip()
+    if not s:
+        raise ValueError(f"Please enter a value for '{field_name}'.")
+    try:
+        if "^" in s:
+            base, exp = s.split("^", 1)
+            return float(base) ** float(exp)
+        return float(s)
+    except ValueError:
+        raise ValueError(f"Invalid number for '{field_name}': {s}")
 
 
 def calculate_laser_flux(area_cm2: float) -> float:
     """Reference calibration formula: F_D = (-3.9731 * w * l) + 3.0403 [W/cm^2]."""
     return (-3.9731 * area_cm2) + 3.0403
-
-
-def get_current_from_excel(amplification: float) -> float:
-    """
-    Read an Excel file with equilibrium laser-on and laser-off signal columns.
-    Computes: I = (mean(laser_on) - mean(laser_off)) / amplification
-    """
-    path = input("Path to Excel file (.xlsx): ").strip().strip('"')
-    df = pd.read_excel(path)
-
-    print("Available columns:", list(df.columns))
-    col_on = input("Column name for laser-ON equilibrium values: ").strip()
-    col_off = input("Column name for laser-OFF equilibrium values: ").strip()
-    signal_type = input("Are the Excel values (1) Current or (2) Voltage? [1/2]: ").strip()
-
-    mean_on = df[col_on].dropna().mean()
-    mean_off = df[col_off].dropna().mean()
-    diff = mean_on - mean_off
-
-    if signal_type == "1":
-        unit = input("Current unit in Excel (A, mA, uA, nA, pA): ").strip()
-        if unit not in CURRENT_TO_A:
-            raise ValueError(f"Unsupported current unit: {unit}")
-        raw_current_a = diff * CURRENT_TO_A[unit]
-    elif signal_type == "2":
-        unit = input("Voltage unit in Excel (V, mV, uV, nV): ").strip()
-        if unit not in VOLTAGE_TO_V:
-            raise ValueError(f"Unsupported voltage unit: {unit}")
-        voltage_v = diff * VOLTAGE_TO_V[unit]
-        resistance_ohm = get_float_input("Load/transimpedance resistance (Ohms, use 1 if already scaled): ")
-        raw_current_a = voltage_v / resistance_ohm
-    else:
-        raise ValueError("Invalid selection.")
-
-    return raw_current_a / amplification
 
 
 def calculate_pyroelectric_coefficient(
@@ -177,116 +93,374 @@ def calculate_pyroelectric_coefficient(
 ) -> float:
     """
     Calculate pyroelectric coefficient alpha [C / (K * cm^2)].
-    Adjust the constant prefactors below to match your exact lab setup's in-plane
-    and out-of-plane equations if needed.
+    Adjust the prefactor below if your lab setup uses a different in-plane geometric factor.
     """
-    if mode == "out":
+    if mode == "Out-of-plane":
         return (abs_current_a * c_v * thickness_cm) / (f_d * area_cm2)
-    elif mode == "in":
-        return (abs_current_a * c_v * thickness_cm) / (f_d * area_cm2)
-    else:
-        raise ValueError("Mode must be 'in' or 'out'.")
+    return (abs_current_a * c_v * thickness_cm) / (f_d * area_cm2)
 
 
-def save_to_excel(record: dict):
-    """Save results to a new Excel file or append to an existing one."""
-    print("\n--- Export Results ---")
-    out_path = input("Output Excel file path (e.g., electrical_properties_results.xlsx): ").strip().strip('"')
-    new_df = pd.DataFrame([record])
+class ElectricalPropertiesApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("ElectricalProperties — Crystal Calculator")
+        self.geometry("680x760")
+        self.minsize(620, 680)
 
-    if os.path.exists(out_path):
-        choice = input(f"'{out_path}' exists. (1) Append row or (2) Overwrite? [1/2]: ").strip()
-        if choice == "1":
-            existing_df = pd.read_excel(out_path)
-            combined_df = pd.concat([existing_df, new_df], ignore_index=True)
-            combined_df.to_excel(out_path, index=False)
-            print(f"Appended row to '{out_path}'.")
+        self.excel_df = None
+        self.last_record = None
+
+        notebook = ttk.Notebook(self)
+        notebook.pack(fill="both", expand=True, padx=10, pady=10)
+
+        self.pyro_tab = ttk.Frame(notebook, padding=12)
+        self.piezo_tab = ttk.Frame(notebook, padding=12)
+        self.ferro_tab = ttk.Frame(notebook, padding=12)
+
+        notebook.add(self.pyro_tab, text="Pyroelectricity")
+        notebook.add(self.piezo_tab, text="Piezoelectricity")
+        notebook.add(self.ferro_tab, text="Ferroelectricity")
+
+        self._build_pyro_tab()
+        ttk.Label(
+            self.piezo_tab,
+            text="Piezoelectricity calculations are coming soon.",
+            font=("Segoe UI", 11),
+        ).pack(pady=40)
+        ttk.Label(
+            self.ferro_tab,
+            text="Ferroelectricity calculations are coming soon.",
+            font=("Segoe UI", 11),
+        ).pack(pady=40)
+
+    def _build_pyro_tab(self):
+        parent = self.pyro_tab
+
+        # 1. Mode selection
+        mode_frame = ttk.LabelFrame(parent, text="1. Calculation Mode (Periodic Temperature Change)", padding=8)
+        mode_frame.pack(fill="x", pady=4)
+        self.mode_var = tk.StringVar(value="Out-of-plane")
+        ttk.Radiobutton(mode_frame, text="Out-of-plane", variable=self.mode_var, value="Out-of-plane").pack(side="left", padx=12)
+        ttk.Radiobutton(mode_frame, text="In-plane", variable=self.mode_var, value="In-plane").pack(side="left", padx=12)
+
+        # 2. Crystal Dimensions
+        dim_frame = ttk.LabelFrame(parent, text="2. Crystal Dimensions (converted internally to cm)", padding=8)
+        dim_frame.pack(fill="x", pady=4)
+
+        self.area_mode_var = tk.StringVar(value="wl")
+        ttk.Radiobutton(
+            dim_frame, text="Width & Length", variable=self.area_mode_var, value="wl", command=self._toggle_area_mode
+        ).grid(row=0, column=0, sticky="w", padx=4, pady=2)
+        ttk.Radiobutton(
+            dim_frame, text="Total Top Face Area", variable=self.area_mode_var, value="area", command=self._toggle_area_mode
+        ).grid(row=0, column=1, columnspan=2, sticky="w", padx=4, pady=2)
+
+        ttk.Label(dim_frame, text="Width (w):").grid(row=1, column=0, sticky="e", padx=4, pady=2)
+        self.w_entry = ttk.Entry(dim_frame, width=16)
+        self.w_entry.grid(row=1, column=1, sticky="w", padx=4, pady=2)
+
+        ttk.Label(dim_frame, text="Length (l):").grid(row=2, column=0, sticky="e", padx=4, pady=2)
+        self.l_entry = ttk.Entry(dim_frame, width=16)
+        self.l_entry.grid(row=2, column=1, sticky="w", padx=4, pady=2)
+
+        self.wl_unit_var = tk.StringVar(value="mm")
+        self.wl_unit_cb = ttk.Combobox(dim_frame, textvariable=self.wl_unit_var, values=list(LENGTH_TO_CM.keys()), width=8, state="readonly")
+        self.wl_unit_cb.grid(row=1, column=2, rowspan=2, sticky="w", padx=4)
+
+        ttk.Label(dim_frame, text="Area (A):").grid(row=3, column=0, sticky="e", padx=4, pady=2)
+        self.area_entry = ttk.Entry(dim_frame, width=16, state="disabled")
+        self.area_entry.grid(row=3, column=1, sticky="w", padx=4, pady=2)
+        self.area_unit_var = tk.StringVar(value="mm^2")
+        self.area_unit_cb = ttk.Combobox(dim_frame, textvariable=self.area_unit_var, values=list(AREA_TO_CM2.keys()), width=8, state="disabled")
+        self.area_unit_cb.grid(row=3, column=2, sticky="w", padx=4, pady=2)
+
+        ttk.Label(dim_frame, text="Thickness (d):").grid(row=4, column=0, sticky="e", padx=4, pady=2)
+        self.d_entry = ttk.Entry(dim_frame, width=16)
+        self.d_entry.grid(row=4, column=1, sticky="w", padx=4, pady=2)
+        self.d_unit_var = tk.StringVar(value="mm")
+        ttk.Combobox(dim_frame, textvariable=self.d_unit_var, values=list(LENGTH_TO_CM.keys()), width=8, state="readonly").grid(
+            row=4, column=2, sticky="w", padx=4, pady=2
+        )
+
+        # 3. Heat Capacity
+        hc_frame = ttk.LabelFrame(parent, text="3. Heat Capacity (converted internally to J/(K·cm³))", padding=8)
+        hc_frame.pack(fill="x", pady=4)
+
+        self.hc_mode_var = tk.StringVar(value="cv")
+        ttk.Radiobutton(
+            hc_frame, text="Volumetric C_v", variable=self.hc_mode_var, value="cv", command=self._toggle_hc_mode
+        ).grid(row=0, column=0, sticky="w", padx=4)
+        ttk.Radiobutton(
+            hc_frame, text="Specific C_p & Density", variable=self.hc_mode_var, value="cp", command=self._toggle_hc_mode
+        ).grid(row=0, column=1, columnspan=2, sticky="w", padx=4)
+
+        ttk.Label(hc_frame, text="C_v:").grid(row=1, column=0, sticky="e", padx=4, pady=2)
+        self.cv_entry = ttk.Entry(hc_frame, width=16)
+        self.cv_entry.grid(row=1, column=1, sticky="w", padx=4, pady=2)
+        self.cv_unit_var = tk.StringVar(value="J/(K*cm^3)")
+        self.cv_unit_cb = ttk.Combobox(hc_frame, textvariable=self.cv_unit_var, values=["J/(K*cm^3)", "J/(K*m^3)"], width=12, state="readonly")
+        self.cv_unit_cb.grid(row=1, column=2, sticky="w", padx=4, pady=2)
+
+        ttk.Label(hc_frame, text="C_p [J/(g·K)]:").grid(row=2, column=0, sticky="e", padx=4, pady=2)
+        self.cp_entry = ttk.Entry(hc_frame, width=16, state="disabled")
+        self.cp_entry.grid(row=2, column=1, sticky="w", padx=4, pady=2)
+        ttk.Label(hc_frame, text="Density [g/cm³]:").grid(row=3, column=0, sticky="e", padx=4, pady=2)
+        self.density_entry = ttk.Entry(hc_frame, width=16, state="disabled")
+        self.density_entry.grid(row=3, column=1, sticky="w", padx=4, pady=2)
+
+        # 4. Amplification & Signal Input
+        sig_frame = ttk.LabelFrame(parent, text="4. Amplification & Electrical Signal", padding=8)
+        sig_frame.pack(fill="x", pady=4)
+
+        ttk.Label(sig_frame, text="Amplification factor:").grid(row=0, column=0, sticky="e", padx=4, pady=2)
+        self.amp_entry = ttk.Entry(sig_frame, width=16)
+        self.amp_entry.insert(0, "1e8")
+        self.amp_entry.grid(row=0, column=1, sticky="w", padx=4, pady=2)
+        ttk.Label(sig_frame, text="(e.g., 1e8 or 10^8)").grid(row=0, column=2, sticky="w", padx=4)
+
+        self.sig_mode_var = tk.StringVar(value="manual")
+        ttk.Radiobutton(
+            sig_frame, text="Manual Current", variable=self.sig_mode_var, value="manual", command=self._toggle_sig_mode
+        ).grid(row=1, column=0, sticky="w", padx=4, pady=4)
+        ttk.Radiobutton(
+            sig_frame, text="Load from Excel (.xlsx)", variable=self.sig_mode_var, value="excel", command=self._toggle_sig_mode
+        ).grid(row=1, column=1, columnspan=2, sticky="w", padx=4, pady=4)
+
+        # Manual controls
+        ttk.Label(sig_frame, text="Uncorrected current ΔI:").grid(row=2, column=0, sticky="e", padx=4, pady=2)
+        self.manual_i_entry = ttk.Entry(sig_frame, width=16)
+        self.manual_i_entry.grid(row=2, column=1, sticky="w", padx=4, pady=2)
+        self.manual_i_unit_var = tk.StringVar(value="A")
+        self.manual_i_unit_cb = ttk.Combobox(sig_frame, textvariable=self.manual_i_unit_var, values=list(CURRENT_TO_A.keys()), width=8, state="readonly")
+        self.manual_i_unit_cb.grid(row=2, column=2, sticky="w", padx=4, pady=2)
+
+        # Excel controls
+        self.browse_btn = ttk.Button(sig_frame, text="Browse Excel File...", command=self._load_excel, state="disabled")
+        self.browse_btn.grid(row=3, column=0, sticky="e", padx=4, pady=2)
+        self.excel_path_lbl = ttk.Label(sig_frame, text="No file loaded", foreground="gray")
+        self.excel_path_lbl.grid(row=3, column=1, columnspan=2, sticky="w", padx=4, pady=2)
+
+        ttk.Label(sig_frame, text="Laser-ON column:").grid(row=4, column=0, sticky="e", padx=4, pady=2)
+        self.col_on_cb = ttk.Combobox(sig_frame, width=18, state="disabled")
+        self.col_on_cb.grid(row=4, column=1, sticky="w", padx=4, pady=2)
+
+        ttk.Label(sig_frame, text="Laser-OFF column:").grid(row=5, column=0, sticky="e", padx=4, pady=2)
+        self.col_off_cb = ttk.Combobox(sig_frame, width=18, state="disabled")
+        self.col_off_cb.grid(row=5, column=1, sticky="w", padx=4, pady=2)
+
+        self.excel_sig_type_var = tk.StringVar(value="Current")
+        self.excel_sig_type_cb = ttk.Combobox(
+            sig_frame, textvariable=self.excel_sig_type_var, values=["Current", "Voltage"], width=10, state="disabled"
+        )
+        self.excel_sig_type_cb.grid(row=4, column=2, sticky="w", padx=4)
+        self.excel_sig_type_cb.bind("<<ComboboxSelected>>", self._update_excel_units)
+
+        self.excel_unit_var = tk.StringVar(value="A")
+        self.excel_unit_cb = ttk.Combobox(sig_frame, textvariable=self.excel_unit_var, values=list(CURRENT_TO_A.keys()), width=10, state="disabled")
+        self.excel_unit_cb.grid(row=5, column=2, sticky="w", padx=4)
+
+        ttk.Label(sig_frame, text="Resistance (Ω, if Voltage):").grid(row=6, column=0, sticky="e", padx=4, pady=2)
+        self.res_entry = ttk.Entry(sig_frame, width=16, state="disabled")
+        self.res_entry.insert(0, "1")
+        self.res_entry.grid(row=6, column=1, sticky="w", padx=4, pady=2)
+
+        # 5. Optional Details
+        opt_frame = ttk.LabelFrame(parent, text="5. Optional Identifying Details", padding=8)
+        opt_frame.pack(fill="x", pady=4)
+        ttk.Label(opt_frame, text="Face direction (Miller indices):").grid(row=0, column=0, sticky="e", padx=4)
+        self.miller_entry = ttk.Entry(opt_frame, width=18)
+        self.miller_entry.grid(row=0, column=1, sticky="w", padx=4)
+
+        # Action Buttons
+        btn_frame = ttk.Frame(parent)
+        btn_frame.pack(fill="x", pady=8)
+        ttk.Button(btn_frame, text="Calculate", command=self._calculate).pack(side="left", padx=4)
+        self.export_btn = ttk.Button(btn_frame, text="Export / Append to Excel...", command=self._export_excel, state="disabled")
+        self.export_btn.pack(side="left", padx=4)
+
+        # Results Box
+        res_frame = ttk.LabelFrame(parent, text="Results", padding=8)
+        res_frame.pack(fill="both", expand=True, pady=4)
+        self.results_text = tk.Text(res_frame, height=6, font=("Consolas", 10), state="disabled")
+        self.results_text.pack(fill="both", expand=True)
+
+    def _toggle_area_mode(self):
+        is_wl = self.area_mode_var.get() == "wl"
+        self.w_entry.config(state="normal" if is_wl else "disabled")
+        self.l_entry.config(state="normal" if is_wl else "disabled")
+        self.wl_unit_cb.config(state="readonly" if is_wl else "disabled")
+        self.area_entry.config(state="disabled" if is_wl else "normal")
+        self.area_unit_cb.config(state="disabled" if is_wl else "readonly")
+
+    def _toggle_hc_mode(self):
+        is_cv = self.hc_mode_var.get() == "cv"
+        self.cv_entry.config(state="normal" if is_cv else "disabled")
+        self.cv_unit_cb.config(state="readonly" if is_cv else "disabled")
+        self.cp_entry.config(state="disabled" if is_cv else "normal")
+        self.density_entry.config(state="disabled" if is_cv else "normal")
+
+    def _toggle_sig_mode(self):
+        is_manual = self.sig_mode_var.get() == "manual"
+        self.manual_i_entry.config(state="normal" if is_manual else "disabled")
+        self.manual_i_unit_cb.config(state="readonly" if is_manual else "disabled")
+
+        state_excel = "disabled" if is_manual else "normal"
+        self.browse_btn.config(state=state_excel)
+        self.col_on_cb.config(state="disabled" if is_manual or self.excel_df is None else "readonly")
+        self.col_off_cb.config(state="disabled" if is_manual or self.excel_df is None else "readonly")
+        self.excel_sig_type_cb.config(state="disabled" if is_manual else "readonly")
+        self.excel_unit_cb.config(state="disabled" if is_manual else "readonly")
+        self.res_entry.config(
+            state="normal" if (not is_manual and self.excel_sig_type_var.get() == "Voltage") else "disabled"
+        )
+
+    def _update_excel_units(self, _event=None):
+        is_voltage = self.excel_sig_type_var.get() == "Voltage"
+        units = list(VOLTAGE_TO_V.keys()) if is_voltage else list(CURRENT_TO_A.keys())
+        self.excel_unit_cb.config(values=units)
+        self.excel_unit_var.set("V" if is_voltage else "A")
+        self.res_entry.config(state="normal" if is_voltage else "disabled")
+
+    def _load_excel(self):
+        path = filedialog.askopenfilename(
+            title="Select Excel Signal File",
+            filetypes=[("Excel files", "*.xlsx *.xls"), ("All files", "*.*")],
+        )
+        if not path:
             return
+        try:
+            self.excel_df = pd.read_excel(path)
+            cols = list(self.excel_df.columns)
+            self.col_on_cb.config(values=cols, state="readonly")
+            self.col_off_cb.config(values=cols, state="readonly")
+            if cols:
+                self.col_on_cb.set(cols[0])
+                self.col_off_cb.set(cols[1] if len(cols) > 1 else cols[0])
+            self.excel_path_lbl.config(text=os.path.basename(path), foreground="black")
+        except Exception as exc:
+            messagebox.showerror("Excel Error", f"Could not read Excel file:\n{exc}")
 
-    new_df.to_excel(out_path, index=False)
-    print(f"Saved results to '{out_path}'.")
+    def _calculate(self):
+        try:
+            mode = self.mode_var.get()
 
+            # Dimensions
+            if self.area_mode_var.get() == "wl":
+                unit = self.wl_unit_var.get()
+                w_cm = parse_number(self.w_entry.get(), "Width (w)") * LENGTH_TO_CM[unit]
+                l_cm = parse_number(self.l_entry.get(), "Length (l)") * LENGTH_TO_CM[unit]
+                area_cm2 = w_cm * l_cm
+            else:
+                unit = self.area_unit_var.get()
+                area_cm2 = parse_number(self.area_entry.get(), "Area (A)") * AREA_TO_CM2[unit]
+                w_cm, l_cm = None, None
 
-def run_pyroelectricity():
-    """Run the pyroelectricity calculation workflow."""
-    print("\n=== Pyroelectricity (Periodic Temperature Change) ===")
+            d_cm = parse_number(self.d_entry.get(), "Thickness (d)") * LENGTH_TO_CM[self.d_unit_var.get()]
 
-    mode_input = input("Choose formula: (1) Out-of-plane or (2) In-plane [1/2]: ").strip()
-    mode = "out" if mode_input == "1" else "in"
+            # Heat capacity
+            if self.hc_mode_var.get() == "cv":
+                cv_val = parse_number(self.cv_entry.get(), "Volumetric C_v")
+                c_v = cv_val if self.cv_unit_var.get() == "J/(K*cm^3)" else cv_val * 1e-6
+            else:
+                cp = parse_number(self.cp_entry.get(), "Specific C_p")
+                density = parse_number(self.density_entry.get(), "Density")
+                c_v = cp * density
 
-    w_cm, l_cm, area_cm2, d_cm = get_dimensions()
-    c_v = get_volumetric_heat_capacity()
-    amplification = get_float_input("\nCurrent amplification factor: ")
+            # Amplification
+            amplification = parse_number(self.amp_entry.get(), "Amplification factor")
+            if amplification == 0:
+                raise ValueError("Amplification factor cannot be zero.")
 
-    print("\n--- Current / Signal Input ---")
-    sig_mode = input("Load signal from (1) Excel file or (2) Enter current manually? [1/2]: ").strip()
-    if sig_mode == "1":
-        raw_current_a = get_current_from_excel(amplification)
-    else:
-        unit = input("Current unit (A, mA, uA, nA, pA): ").strip()
-        val = get_float_input("Measured (uncorrected) current difference: ")
-        raw_current_a = (val * CURRENT_TO_A[unit]) / amplification
+            # Current
+            if self.sig_mode_var.get() == "manual":
+                val = parse_number(self.manual_i_entry.get(), "Uncorrected current ΔI")
+                raw_current_a = (val * CURRENT_TO_A[self.manual_i_unit_var.get()]) / amplification
+            else:
+                if self.excel_df is None:
+                    raise ValueError("Please load an Excel file first.")
+                col_on = self.col_on_cb.get()
+                col_off = self.col_off_cb.get()
+                diff = self.excel_df[col_on].dropna().mean() - self.excel_df[col_off].dropna().mean()
+                if self.excel_sig_type_var.get() == "Current":
+                    raw_current_a = (diff * CURRENT_TO_A[self.excel_unit_var.get()]) / amplification
+                else:
+                    voltage_v = diff * VOLTAGE_TO_V[self.excel_unit_var.get()]
+                    res = parse_number(self.res_entry.get(), "Resistance")
+                    raw_current_a = (voltage_v / res) / amplification
 
-    polarity = "Positive" if raw_current_a >= 0 else "Negative"
-    abs_current_a = abs(raw_current_a)
+            polarity = "Positive" if raw_current_a >= 0 else "Negative"
+            abs_current_a = abs(raw_current_a)
 
-    f_d = calculate_laser_flux(area_cm2)
-    alpha = calculate_pyroelectric_coefficient(mode, abs_current_a, area_cm2, d_cm, c_v, f_d)
+            f_d = calculate_laser_flux(area_cm2)
+            alpha = calculate_pyroelectric_coefficient(mode, abs_current_a, area_cm2, d_cm, c_v, f_d)
 
-    print("\n--- Optional Identifying Details ---")
-    face_direction = input("Face direction (Miller indices, press Enter to skip): ").strip()
+            miller = self.miller_entry.get().strip() or None
 
-    print("\n=== Results ===")
-    print(f"Laser flux (F_D):             {f_d:.6g} W/cm^2")
-    print(f"True current (|I|):           {abs_current_a:.6e} A ({polarity})")
-    print(f"Pyroelectric coeff. (alpha):  {alpha:.6e} C/(K*cm^2)")
+            self.last_record = {
+                "Property": "Pyroelectricity",
+                "Mode": mode,
+                "Width_cm": w_cm,
+                "Length_cm": l_cm,
+                "Area_cm2": area_cm2,
+                "Thickness_d_cm": d_cm,
+                "C_v_J_per_K_cm3": c_v,
+                "Amplification": amplification,
+                "Laser_Flux_W_per_cm2": f_d,
+                "Current_Raw_A": raw_current_a,
+                "Current_Abs_A": abs_current_a,
+                "Polarity": polarity,
+                "Alpha_C_per_K_cm2": alpha,
+                "Face_Direction_Miller": miller,
+            }
 
-    record = {
-        "Property": "Pyroelectricity",
-        "Mode": "Out-of-plane" if mode == "out" else "In-plane",
-        "Width_cm": w_cm,
-        "Length_cm": l_cm,
-        "Area_cm2": area_cm2,
-        "Thickness_d_cm": d_cm,
-        "C_v_J_per_K_cm3": c_v,
-        "Amplification": amplification,
-        "Laser_Flux_W_per_cm2": f_d,
-        "Current_Raw_A": raw_current_a,
-        "Current_Abs_A": abs_current_a,
-        "Polarity": polarity,
-        "Alpha_C_per_K_cm2": alpha,
-        "Face_Direction_Miller": face_direction or None,
-    }
+            output = (
+                f"Mode:                         {mode}\n"
+                f"Top face area:                {area_cm2:.6g} cm^2\n"
+                f"Laser flux (F_D):             {f_d:.6g} W/cm^2\n"
+                f"True current (|I|):           {abs_current_a:.6e} A ({polarity})\n"
+                f"Pyroelectric coeff. (alpha):  {alpha:.6e} C/(K*cm^2)\n"
+            )
+            self.results_text.config(state="normal")
+            self.results_text.delete("1.0", "end")
+            self.results_text.insert("1.0", output)
+            self.results_text.config(state="disabled")
+            self.export_btn.config(state="normal")
 
-    if input("\nExport results to Excel? [y/n]: ").strip().lower() == "y":
-        save_to_excel(record)
+        except Exception as exc:
+            messagebox.showerror("Input Error", str(exc))
 
+    def _export_excel(self):
+        if not self.last_record:
+            return
+        out_path = filedialog.asksaveasfilename(
+            title="Save or Append to Excel File",
+            defaultextension=".xlsx",
+            filetypes=[("Excel files", "*.xlsx")],
+            initialfile="electrical_properties_results.xlsx",
+            confirmoverwrite=False,
+        )
+        if not out_path:
+            return
+        try:
+            new_df = pd.DataFrame([self.last_record])
+            if os.path.exists(out_path):
+                append = messagebox.askyesno(
+                    "File Exists",
+                    f"'{os.path.basename(out_path)}' already exists.\n\n"
+                    "Yes = Append as a new row\nNo = Overwrite file",
+                )
+                if append:
+                    existing_df = pd.read_excel(out_path)
+                    pd.concat([existing_df, new_df], ignore_index=True).to_excel(out_path, index=False)
+                    messagebox.showinfo("Saved", f"Appended row to:\n{out_path}")
+                    return
 
-def run_piezoelectricity():
-    print("\n[Piezoelectricity calculations are not implemented yet.]")
-
-
-def run_ferroelectricity():
-    print("\n[Ferroelectricity calculations are not implemented yet.]")
-
-
-def main():
-    print("=== ElectricalProperties ===")
-    print("Select a property to calculate:")
-    print("1. Pyroelectricity")
-    print("2. Piezoelectricity (coming soon)")
-    print("3. Ferroelectricity (coming soon)")
-
-    choice = input("Enter choice [1/2/3]: ").strip()
-    if choice == "1":
-        run_pyroelectricity()
-    elif choice == "2":
-        run_piezoelectricity()
-    elif choice == "3":
-        run_ferroelectricity()
-    else:
-        print("Invalid selection.")
+            new_df.to_excel(out_path, index=False)
+            messagebox.showinfo("Saved", f"Saved results to:\n{out_path}")
+        except Exception as exc:
+            messagebox.showerror("Export Error", f"Could not save Excel file:\n{exc}")
 
 
 if __name__ == "__main__":
-    main()
+    app = ElectricalPropertiesApp()
+    app.mainloop()

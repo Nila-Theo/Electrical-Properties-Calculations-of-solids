@@ -113,13 +113,19 @@ class ElectricalPropertiesApp(tk.Tk):
         notebook = ttk.Notebook(self)
         notebook.pack(fill="both", expand=True, padx=10, pady=10)
 
-        self.pyro_tab = ttk.Frame(notebook, padding=12)
+        self.pyro_tab = ttk.Frame(notebook)
         self.piezo_tab = ttk.Frame(notebook, padding=12)
         self.ferro_tab = ttk.Frame(notebook, padding=12)
 
         notebook.add(self.pyro_tab, text="Pyroelectricity")
         notebook.add(self.piezo_tab, text="Piezoelectricity")
         notebook.add(self.ferro_tab, text="Ferroelectricity")
+
+        self._scroll_canvases = {}
+        self.pyro_content = self._create_scrollable_frame(self.pyro_tab)
+        self.bind_all("<MouseWheel>", self._on_mousewheel)
+        self.bind_all("<Button-4>", self._on_mousewheel)
+        self.bind_all("<Button-5>", self._on_mousewheel)
 
         self._build_pyro_tab()
         ttk.Label(
@@ -134,7 +140,7 @@ class ElectricalPropertiesApp(tk.Tk):
         ).pack(pady=40)
 
     def _build_pyro_tab(self):
-        parent = self.pyro_tab
+        parent = self.pyro_content
 
         # 1. Mode selection
         mode_frame = ttk.LabelFrame(parent, text="1. Calculation Mode (Periodic Temperature Change)", padding=8)
@@ -283,6 +289,41 @@ class ElectricalPropertiesApp(tk.Tk):
         res_frame.pack(fill="both", expand=True, pady=4)
         self.results_text = tk.Text(res_frame, height=6, font=("Consolas", 10), state="disabled")
         self.results_text.pack(fill="both", expand=True)
+
+    def _create_scrollable_frame(self, parent):
+        canvas = tk.Canvas(parent, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        content = ttk.Frame(canvas, padding=12)
+        window_id = canvas.create_window((0, 0), window=content, anchor="nw")
+        content.bind(
+            "<Configure>",
+            lambda _event: canvas.configure(scrollregion=canvas.bbox("all")),
+        )
+        canvas.bind(
+            "<Configure>",
+            lambda event: canvas.itemconfigure(window_id, width=event.width),
+        )
+        self._scroll_canvases[canvas] = canvas
+        return content
+
+    def _on_mousewheel(self, event):
+        widget = event.widget
+        while widget is not None:
+            canvas = self._scroll_canvases.get(widget)
+            if canvas is not None:
+                if getattr(event, "num", None) == 4:
+                    units = -1
+                elif getattr(event, "num", None) == 5:
+                    units = 1
+                else:
+                    units = -1 if event.delta > 0 else 1
+                canvas.yview_scroll(units, "units")
+                return "break"
+            widget = getattr(widget, "master", None)
 
     def _toggle_area_mode(self):
         is_wl = self.area_mode_var.get() == "wl"

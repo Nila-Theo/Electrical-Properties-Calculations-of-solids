@@ -9,6 +9,7 @@ def ensure_requirements_installed():
     try:
         import pandas  # noqa: F401
         import openpyxl  # noqa: F401
+        import numpy  # noqa: F401
     except ImportError:
         req_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "requirements", "requirements.txt"
@@ -28,6 +29,7 @@ if not getattr(sys, "frozen", False):
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+import numpy as np
 import pandas as pd
 
 
@@ -78,6 +80,171 @@ def parse_number(raw: str, field_name: str) -> float:
         raise ValueError(f"Invalid number for '{field_name}': {s}")
 
 
+def load_pyro_signal_file(path: str) -> pd.DataFrame:
+    """
+    Load an Excel (.xlsx/.xls) or CSV (.csv) pyroelectric measurement file organized
+    with metadata rows at the top and a header row containing 'TIME' and 'CH2'.
+
+    Returns a DataFrame with numeric columns ['TIME', 'CH2'].
+    """
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".csv":
+        raw_df = pd.read_csv(path, header=None, dtype=str)
+    else:
+        raw_df = pd.read_excel(path, header=None, dtype=str)
+
+    header_row_idx = None
+    time_col_idx = None
+    ch2_col_idx = None
+
+    for row_idx in range(len(raw_df)):
+        row_vals = [
+            str(val).strip().upper() if pd.notna(val) else ""
+            for val in raw_df.iloc[row_idx].tolist()
+        ]
+        if "TIME" in row_vals and "CH2" in row_vals:
+            header_row_idx = row_idx
+            time_col_idx = row_vals.index("TIME")
+            ch2_col_idx = row_vals.index("CH2")
+            break
+
+    if header_row_idx is None:
+        raise ValueError(
+            "Could not find a header row containing both 'TIME' and 'CH2' columns."
+        )
+
+    data = raw_df.iloc[header_row_idx + 1 :, [time_col_idx, ch2_col_idx]].copy()
+    data.columns = ["TIME", "CH2"]
+    data["TIME"] = pd.to_numeric(data["TIME"], errors="coerce")
+    data["CH2"] = pd.to_numeric(data["CH2"], errors="coerce")
+    data = data.dropna(subset=["TIME", "CH2"]).reset_index(drop=True)
+
+    if data.empty:
+        raise ValueError("No valid numeric TIME and CH2 data rows were found.")
+
+    return data
+
+
+def detect_plateau_difference(
+    time_vals: np.ndarray,
+    ch2_vals: np.ndarray,
+    smooth_window: int | None = None,
+    min_plateau_samples: int = 50,
+    edge_trim_frac: float = 0.15,
+) -> dict:
+    """
+    Detect periodic laser-ON and laser-OFF equilibrium plateaus in CH2 and compute
+    the scalar difference between the averaged high and low plateaus.
+
+    Parameters
+    ----------
+    time_vals : np.ndarray
+        Time vector.
+    ch2_vals : np.ndarray
+        CH2 signal vector (e.g., current in A or voltage in V).
+    smooth_window : int | None
+        Rolling window size used to suppress noise before plateau classification.
+        Defaults to ~0.5% of the record length (bounded between 5 and 201).
+    min_plateau_samples : int
+        Minimum contiguous samples required to accept a segment as a valid plateau.
+    edge_trim_frac : float
+        Fraction of each plateau segment trimmed from both ends to exclude
+        rising/falling laser transition edges.
+
+    Returns
+    -------
+    dict with keys:
+        - 'delta': scalar difference (high_mean - low_mean)
+        - 'high_mean': average of settled laser-ON plateau samples
+        - 'low_mean': average of settled laser-OFF plateau samples
+        - 'n_high_plateaus': number of detected high plateaus
+        - 'n_low_plateaus': number of detected low plateaus
+        - 'plateaus': list of dicts with per-plateau metadata
+    """
+    n = len(ch2_vals)
+    if n < 20:
+        raise ValueError("Not enough CH2 data points to detect plateaus.")
+
+    if smooth_window is None:
+        smooth_window = max(5, min(201, int(n * 0.005)))
+        if smooth_window % 2 == 0:
+            smooth_window += 1
+
+    # Smooth the signal to suppress high-frequency noise for state segmentation
+    smoothed = (
+        pd.Series(ch2_vals)
+        .rolling(window=smooth_window, center=True, min_periods=1)
+        .mean()
+        .to_numpy()
+    )
+
+    # Midpoint threshold between low and high signal levels
+    p_low = np.percentile(smoothed, 10)
+    p_high = np.percentile(smoothed, 90)
+    if np.isclose(p_high, p_low):
+        raise ValueError("CH2 signal appears flat; no distinct plateaus were detected.")
+
+    threshold = 0.5 * (p_low + p_high)
+    states = (smoothed >= threshold).astype(int)  # 1 = high plateau, 0 = low plateau
+
+    # Find contiguous runs of identical state
+    change_indices = np.where(np.diff(states) != 0)[0] + 1
+    boundaries = np.concatenate(([0], change_indices, [n]))
+
+    high_samples = []
+    low_samples = []
+    plateaus = []
+
+    for start, end in zip(boundaries[:-1], boundaries[1:]):
+        seg_len = end - start
+        if seg_len < min_plateau_samples:
+            continue
+
+        # Trim transition edges from both sides to isolate settled equilibrium
+        trim = int(seg_len * edge_trim_frac)
+        t_start = start + trim
+        t_end = end - trim
+        if t_end <= t_start:
+            continue
+
+        state_label = "High" if states[start] == 1 else "Low"
+        seg_vals = ch2_vals[t_start:t_end]
+        seg_mean = float(np.mean(seg_vals))
+
+        plateaus.append(
+            {
+                "state": state_label,
+                "t_start": float(time_vals[t_start]),
+                "t_end": float(time_vals[t_end - 1]),
+                "mean": seg_mean,
+                "n_samples": int(len(seg_vals)),
+            }
+        )
+
+        if state_label == "High":
+            high_samples.append(seg_vals)
+        else:
+            low_samples.append(seg_vals)
+
+    if not high_samples or not low_samples:
+        raise ValueError(
+            "Could not detect both high and low equilibrium plateaus in CH2."
+        )
+
+    high_mean = float(np.mean(np.concatenate(high_samples)))
+    low_mean = float(np.mean(np.concatenate(low_samples)))
+    delta = high_mean - low_mean
+
+    return {
+        "delta": delta,
+        "high_mean": high_mean,
+        "low_mean": low_mean,
+        "n_high_plateaus": len(high_samples),
+        "n_low_plateaus": len(low_samples),
+        "plateaus": plateaus,
+    }
+
+
 def calculate_laser_flux(area_cm2: float) -> float:
     """Reference calibration formula: F_D = (-3.9731 * w * l) + 3.0403 [W/cm^2]."""
     return (-3.9731 * area_cm2) + 3.0403
@@ -104,10 +271,10 @@ class ElectricalPropertiesApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("ElectricalProperties — Crystal Calculator")
-        self.geometry("680x760")
+        self.geometry("680x780")
         self.minsize(620, 680)
 
-        self.excel_df = None
+        self.signal_df = None
         self.last_record = None
 
         notebook = ttk.Notebook(self)
@@ -229,7 +396,7 @@ class ElectricalPropertiesApp(tk.Tk):
             sig_frame, text="Manual Current", variable=self.sig_mode_var, value="manual", command=self._toggle_sig_mode
         ).grid(row=1, column=0, sticky="w", padx=4, pady=4)
         ttk.Radiobutton(
-            sig_frame, text="Load from Excel (.xlsx)", variable=self.sig_mode_var, value="excel", command=self._toggle_sig_mode
+            sig_frame, text="Auto-detect Plateaus (Excel / CSV)", variable=self.sig_mode_var, value="excel", command=self._toggle_sig_mode
         ).grid(row=1, column=1, columnspan=2, sticky="w", padx=4, pady=4)
 
         # Manual controls
@@ -240,35 +407,28 @@ class ElectricalPropertiesApp(tk.Tk):
         self.manual_i_unit_cb = ttk.Combobox(sig_frame, textvariable=self.manual_i_unit_var, values=list(CURRENT_TO_A.keys()), width=8, state="readonly")
         self.manual_i_unit_cb.grid(row=2, column=2, sticky="w", padx=4, pady=2)
 
-        # Excel controls
-        self.browse_btn = ttk.Button(sig_frame, text="Browse Excel File...", command=self._load_excel, state="disabled")
+        # Excel / CSV controls
+        self.browse_btn = ttk.Button(sig_frame, text="Browse Excel / CSV...", command=self._load_signal_file, state="disabled")
         self.browse_btn.grid(row=3, column=0, sticky="e", padx=4, pady=2)
         self.excel_path_lbl = ttk.Label(sig_frame, text="No file loaded", foreground="gray")
         self.excel_path_lbl.grid(row=3, column=1, columnspan=2, sticky="w", padx=4, pady=2)
 
-        ttk.Label(sig_frame, text="Laser-ON column:").grid(row=4, column=0, sticky="e", padx=4, pady=2)
-        self.col_on_cb = ttk.Combobox(sig_frame, width=18, state="disabled")
-        self.col_on_cb.grid(row=4, column=1, sticky="w", padx=4, pady=2)
-
-        ttk.Label(sig_frame, text="Laser-OFF column:").grid(row=5, column=0, sticky="e", padx=4, pady=2)
-        self.col_off_cb = ttk.Combobox(sig_frame, width=18, state="disabled")
-        self.col_off_cb.grid(row=5, column=1, sticky="w", padx=4, pady=2)
-
+        ttk.Label(sig_frame, text="CH2 signal type:").grid(row=4, column=0, sticky="e", padx=4, pady=2)
         self.excel_sig_type_var = tk.StringVar(value="Current")
         self.excel_sig_type_cb = ttk.Combobox(
             sig_frame, textvariable=self.excel_sig_type_var, values=["Current", "Voltage"], width=10, state="disabled"
         )
-        self.excel_sig_type_cb.grid(row=4, column=2, sticky="w", padx=4)
+        self.excel_sig_type_cb.grid(row=4, column=1, sticky="w", padx=4, pady=2)
         self.excel_sig_type_cb.bind("<<ComboboxSelected>>", self._update_excel_units)
 
         self.excel_unit_var = tk.StringVar(value="A")
         self.excel_unit_cb = ttk.Combobox(sig_frame, textvariable=self.excel_unit_var, values=list(CURRENT_TO_A.keys()), width=10, state="disabled")
-        self.excel_unit_cb.grid(row=5, column=2, sticky="w", padx=4)
+        self.excel_unit_cb.grid(row=4, column=2, sticky="w", padx=4, pady=2)
 
-        ttk.Label(sig_frame, text="Resistance (Ω, if Voltage):").grid(row=6, column=0, sticky="e", padx=4, pady=2)
+        ttk.Label(sig_frame, text="Resistance (Ω, if Voltage):").grid(row=5, column=0, sticky="e", padx=4, pady=2)
         self.res_entry = ttk.Entry(sig_frame, width=16, state="disabled")
         self.res_entry.insert(0, "1")
-        self.res_entry.grid(row=6, column=1, sticky="w", padx=4, pady=2)
+        self.res_entry.grid(row=5, column=1, sticky="w", padx=4, pady=2)
 
         # 5. Optional Details
         opt_frame = ttk.LabelFrame(parent, text="5. Optional Identifying Details", padding=8)
@@ -287,7 +447,7 @@ class ElectricalPropertiesApp(tk.Tk):
         # Results Box
         res_frame = ttk.LabelFrame(parent, text="Results", padding=8)
         res_frame.pack(fill="both", expand=True, pady=4)
-        self.results_text = tk.Text(res_frame, height=6, font=("Consolas", 10), state="disabled")
+        self.results_text = tk.Text(res_frame, height=10, font=("Consolas", 10), state="disabled")
         self.results_text.pack(fill="both", expand=True)
 
     def _create_scrollable_frame(self, parent):
@@ -347,8 +507,6 @@ class ElectricalPropertiesApp(tk.Tk):
 
         state_excel = "disabled" if is_manual else "normal"
         self.browse_btn.config(state=state_excel)
-        self.col_on_cb.config(state="disabled" if is_manual or self.excel_df is None else "readonly")
-        self.col_off_cb.config(state="disabled" if is_manual or self.excel_df is None else "readonly")
         self.excel_sig_type_cb.config(state="disabled" if is_manual else "readonly")
         self.excel_unit_cb.config(state="disabled" if is_manual else "readonly")
         self.res_entry.config(
@@ -362,24 +520,27 @@ class ElectricalPropertiesApp(tk.Tk):
         self.excel_unit_var.set("V" if is_voltage else "A")
         self.res_entry.config(state="normal" if is_voltage else "disabled")
 
-    def _load_excel(self):
+    def _load_signal_file(self):
         path = filedialog.askopenfilename(
-            title="Select Excel Signal File",
-            filetypes=[("Excel files", "*.xlsx *.xls"), ("All files", "*.*")],
+            title="Select Pyro Measurement File (Excel or CSV)",
+            filetypes=[
+                ("Excel and CSV files", "*.xlsx *.xls *.csv"),
+                ("Excel files", "*.xlsx *.xls"),
+                ("CSV files", "*.csv"),
+                ("All files", "*.*"),
+            ],
         )
         if not path:
             return
         try:
-            self.excel_df = pd.read_excel(path)
-            cols = list(self.excel_df.columns)
-            self.col_on_cb.config(values=cols, state="readonly")
-            self.col_off_cb.config(values=cols, state="readonly")
-            if cols:
-                self.col_on_cb.set(cols[0])
-                self.col_off_cb.set(cols[1] if len(cols) > 1 else cols[0])
-            self.excel_path_lbl.config(text=os.path.basename(path), foreground="black")
+            self.signal_df = load_pyro_signal_file(path)
+            self.excel_path_lbl.config(
+                text=f"{os.path.basename(path)} ({len(self.signal_df)} samples: TIME, CH2)",
+                foreground="black",
+            )
         except Exception as exc:
-            messagebox.showerror("Excel Error", f"Could not read Excel file:\n{exc}")
+            self.signal_df = None
+            messagebox.showerror("File Error", f"Could not extract TIME and CH2:\n{exc}")
 
     def _calculate(self):
         try:
@@ -412,22 +573,43 @@ class ElectricalPropertiesApp(tk.Tk):
             if amplification == 0:
                 raise ValueError("Amplification factor cannot be zero.")
 
+            plateau_summary = ""
+            high_avg = None
+            low_avg = None
+
             # Current
             if self.sig_mode_var.get() == "manual":
                 val = parse_number(self.manual_i_entry.get(), "Uncorrected current ΔI")
                 raw_current_a = (val * CURRENT_TO_A[self.manual_i_unit_var.get()]) / amplification
             else:
-                if self.excel_df is None:
-                    raise ValueError("Please load an Excel file first.")
-                col_on = self.col_on_cb.get()
-                col_off = self.col_off_cb.get()
-                diff = self.excel_df[col_on].dropna().mean() - self.excel_df[col_off].dropna().mean()
+                if self.signal_df is None:
+                    raise ValueError("Please load an Excel or CSV measurement file first.")
+
+                plateau_info = detect_plateau_difference(
+                    self.signal_df["TIME"].to_numpy(),
+                    self.signal_df["CH2"].to_numpy(),
+                )
+                diff = plateau_info["delta"]
+                high_avg = plateau_info["high_mean"]
+                low_avg = plateau_info["low_mean"]
+                sig_unit = self.excel_unit_var.get()
+
                 if self.excel_sig_type_var.get() == "Current":
-                    raw_current_a = (diff * CURRENT_TO_A[self.excel_unit_var.get()]) / amplification
+                    raw_current_a = (diff * CURRENT_TO_A[sig_unit]) / amplification
                 else:
-                    voltage_v = diff * VOLTAGE_TO_V[self.excel_unit_var.get()]
+                    voltage_v = diff * VOLTAGE_TO_V[sig_unit]
                     res = parse_number(self.res_entry.get(), "Resistance")
+                    if res == 0:
+                        raise ValueError("Resistance cannot be zero.")
                     raw_current_a = (voltage_v / res) / amplification
+
+                plateau_summary = (
+                    f"Detected High plateaus ({plateau_info['n_high_plateaus']}):  "
+                    f"{high_avg:.6e} {sig_unit}\n"
+                    f"Detected Low plateaus  ({plateau_info['n_low_plateaus']}):  "
+                    f"{low_avg:.6e} {sig_unit}\n"
+                    f"Plateau Δ (High - Low):       {diff:.6e} {sig_unit}\n"
+                )
 
             polarity = "Positive" if raw_current_a >= 0 else "Negative"
             abs_current_a = abs(raw_current_a)
@@ -447,6 +629,8 @@ class ElectricalPropertiesApp(tk.Tk):
                 "C_v_J_per_K_cm3": c_v,
                 "Amplification": amplification,
                 "Laser_Flux_W_per_cm2": f_d,
+                "CH2_High_Plateau_Avg": high_avg,
+                "CH2_Low_Plateau_Avg": low_avg,
                 "Current_Raw_A": raw_current_a,
                 "Current_Abs_A": abs_current_a,
                 "Polarity": polarity,
@@ -458,6 +642,7 @@ class ElectricalPropertiesApp(tk.Tk):
                 f"Mode:                         {mode}\n"
                 f"Top face area:                {area_cm2:.6g} cm^2\n"
                 f"Laser flux (F_D):             {f_d:.6g} W/cm^2\n"
+                f"{plateau_summary}"
                 f"True current (|I|):           {abs_current_a:.6e} A ({polarity})\n"
                 f"Pyroelectric coeff. (alpha):  {alpha:.6e} C/(K*cm^2)\n"
             )

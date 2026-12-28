@@ -450,9 +450,12 @@ class ElectricalPropertiesApp(tk.Tk):
         # 5. Optional Details
         opt_frame = ttk.LabelFrame(parent, text="5. Optional Identifying Details", padding=8)
         opt_frame.pack(fill="x", pady=4)
-        ttk.Label(opt_frame, text="Face direction (Miller indices):").grid(row=0, column=0, sticky="e", padx=4)
+        ttk.Label(opt_frame, text="Sample name:").grid(row=0, column=0, sticky="e", padx=4)
+        self.sample_name_entry = ttk.Entry(opt_frame, width=18)
+        self.sample_name_entry.grid(row=0, column=1, sticky="w", padx=4)
+        ttk.Label(opt_frame, text="Face direction (Miller indices):").grid(row=1, column=0, sticky="e", padx=4)
         self.miller_entry = ttk.Entry(opt_frame, width=18)
-        self.miller_entry.grid(row=0, column=1, sticky="w", padx=4)
+        self.miller_entry.grid(row=1, column=1, sticky="w", padx=4)
 
         # Action Buttons
         btn_frame = ttk.Frame(parent)
@@ -634,9 +637,11 @@ class ElectricalPropertiesApp(tk.Tk):
             f_d = calculate_laser_flux(area_cm2)
             alpha = calculate_pyroelectric_coefficient(mode, abs_current_a, area_cm2, d_cm, c_v, f_d)
 
+            sample_name = self.sample_name_entry.get().strip()
             miller = self.miller_entry.get().strip() or None
 
             self.last_record = {
+                "Sample_Name": sample_name,
                 "Property": "Pyroelectricity",
                 "Mode": mode,
                 "Width_cm": w_cm,
@@ -685,7 +690,11 @@ class ElectricalPropertiesApp(tk.Tk):
         if not out_path:
             return
         try:
-            new_df = pd.DataFrame([self.last_record])
+            record = self.last_record.copy()
+            record["Sample_Name"] = self.sample_name_entry.get().strip()
+            new_df = pd.DataFrame([record])
+            columns = ["Sample_Name"] + [column for column in new_df.columns if column != "Sample_Name"]
+            new_df = new_df[columns]
             if os.path.exists(out_path):
                 append = messagebox.askyesno(
                     "File Exists",
@@ -694,7 +703,11 @@ class ElectricalPropertiesApp(tk.Tk):
                 )
                 if append:
                     existing_df = pd.read_excel(out_path)
-                    pd.concat([existing_df, new_df], ignore_index=True).to_excel(out_path, index=False)
+                    combined_df = pd.concat([existing_df, new_df], ignore_index=True)
+                    columns = ["Sample_Name"] + [
+                        column for column in combined_df.columns if column != "Sample_Name"
+                    ]
+                    combined_df[columns].to_excel(out_path, index=False)
                     messagebox.showinfo("Saved", f"Appended row to:\n{out_path}")
                     return
 

@@ -1,0 +1,84 @@
+========================================================================
+ELECTRICAL PROPERTIES CALCULATOR — TEST DATA FOR TESTERS
+========================================================================
+App: ElectricalProperties.exe (Pyroelectricity Tab)
+Purpose: Verify unit conversions, formulas, polarity handling,
+         scientific/caret notation, Excel import, and Excel export.
+
+------------------------------------------------------------------------
+TEST CASE 1: Manual Current Input (Quick Sanity Check)
+------------------------------------------------------------------------
+Inputs:
+  - Calculation Mode:              Out-of-plane
+  - Crystal Dimensions:            Width & Length
+      * Width (w):                 2.0 mm
+      * Length (l):                3.0 mm
+      * Thickness (d):             0.5 mm
+  - Heat Capacity:                 Volumetric C_v
+      * C_v:                       1.8 J/(K*cm^3)
+  - Amplification factor:          1e8   (or 10^8 to test caret notation)
+  - Signal Input:                  Manual Current
+      * Uncorrected current (dI):  2.5e-2 A
+  - Face direction (Miller):       (010)
+
+Expected Output:
+  - Top face area:                 0.06 cm^2
+  - Laser flux (F_D):              2.80191 W/cm^2
+  - True current (|I|):            2.500000e-10 A (Positive)
+  - Pyroelectric coeff. (alpha):   1.338372e-10 C/(K*cm^2)
+
+------------------------------------------------------------------------
+TEST CASE 2: Negative Polarity & Specific Heat (C_p + Density)
+------------------------------------------------------------------------
+Purpose: Test unit conversion, negative polarity, and appending a
+         second row to the same Excel output file.
+
+Inputs:
+  - Calculation Mode:              In-plane
+  - Crystal Dimensions:            Total Top Face Area
+      * Area (A):                  10 mm^2
+      * Thickness (d):             300 um
+  - Heat Capacity:                 Specific C_p & Density
+      * C_p:                       1.2 J/(g*K)
+      * Density:                   1.5 g/cm^3
+  - Amplification factor:          10^7
+  - Signal Input:                  Manual Current
+      * Uncorrected current (dI):  -1.5 mA
+  - Face direction (Miller):       (001)
+
+Expected Output:
+  - Top face area:                 0.1 cm^2
+  - Laser flux (F_D):              2.64299 W/cm^2
+  - True current (|I|):            1.500000e-10 A (Negative)
+  - Pyroelectric coeff. (alpha):   3.064711e-11 C/(K*cm^2)
+
+------------------------------------------------------------------------
+TEST CASE 3: Sample Excel Import Data (.xlsx)
+------------------------------------------------------------------------
+Create a quick Excel (.xlsx) file with these two columns:
+
+  Laser_ON_nA    Laser_OFF_nA
+  12.4           2.1
+  12.6           1.9
+  12.5           2.0
+  12.3           2.2
+  12.7           1.8
+
+Settings in the app:
+  - Signal Input:                  Load from Excel (.xlsx)
+  - Laser-ON column:               Laser_ON_nA   (mean = 12.5)
+  - Laser-OFF column:              Laser_OFF_nA  (mean = 2.0)
+  - Signal type:                   Current, unit: nA
+  - Amplification factor:          1 (already corrected) or 1e2
+
+Expected Delta I (before dividing by amplification):
+  - Delta I:                       10.5 nA (1.05e-8 A, Positive)
+
+------------------------------------------------------------------------
+QUICK CHECKLIST FOR TESTER
+------------------------------------------------------------------------
+[ ] Both "1e8" and "10^8" are accepted in Amplification factor.
+[ ] Exported Excel file saves all inputs, outputs, and Miller indices.
+[ ] Exporting Test Case 2 to the same file appends a second row.
+[ ] Invalid/empty inputs show a clear error popup instead of crashing.
+========================================================================

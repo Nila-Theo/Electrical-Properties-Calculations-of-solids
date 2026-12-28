@@ -29,6 +29,10 @@ Although not a direct part of the calculations, these details would be possible 
 
 A tool for calculating the piezoelectric, pyroelectric, and ferroelectric properties of crystalline materials.
 
+## Windows installation
+
+To install the packaged Windows app, run `install.bat` from the project folder. The installer copies `dist\ElectricalProperties.exe` to `%LOCALAPPDATA%\Programs\ElectricalProperties` and asks whether to create a Start Menu shortcut. It installs for the current user and does not require administrator privileges.
+
 ## Pyroelectricity
 
 Calculates the pyroelectric coefficient ($\alpha$) using the **periodic temperature change technique** (neglecting thermal expansion). Users can choose between **in-plane** and **out-of-plane** formulas.

@@ -1,3 +1,4 @@
+import csv
 import importlib
 import os
 import subprocess
@@ -82,39 +83,55 @@ def parse_number(raw: str, field_name: str) -> float:
 
 def load_pyro_signal_file(path: str) -> pd.DataFrame:
     """
-    Load an Excel (.xlsx/.xls) or CSV (.csv) pyroelectric measurement file organized
+    Load a CSV (.csv) or Excel (.xlsx/.xls) pyroelectric measurement file organized
     with metadata rows at the top and a header row containing 'TIME' and 'CH2'.
 
     Returns a DataFrame with numeric columns ['TIME', 'CH2'].
     """
     ext = os.path.splitext(path)[1].lower()
     if ext == ".csv":
-        raw_df = pd.read_csv(path, header=None, dtype=str)
+        header_row_idx = None
+        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
+            reader = csv.reader(f)
+            for row_idx, row in enumerate(reader):
+                row_vals = [cell.strip().upper() for cell in row]
+                if "TIME" in row_vals and "CH2" in row_vals:
+                    header_row_idx = row_idx
+                    break
+
+        if header_row_idx is None:
+            raise ValueError(
+                "Could not find a header row containing both 'TIME' and 'CH2' columns."
+            )
+
+        raw_df = pd.read_csv(path, skiprows=header_row_idx, encoding="utf-8-sig")
+        raw_df.columns = [str(c).strip().upper() for c in raw_df.columns]
+        data = raw_df[["TIME", "CH2"]].copy()
     else:
         raw_df = pd.read_excel(path, header=None, dtype=str)
+        header_row_idx = None
+        time_col_idx = None
+        ch2_col_idx = None
 
-    header_row_idx = None
-    time_col_idx = None
-    ch2_col_idx = None
+        for row_idx in range(len(raw_df)):
+            row_vals = [
+                str(val).strip().upper() if pd.notna(val) else ""
+                for val in raw_df.iloc[row_idx].tolist()
+            ]
+            if "TIME" in row_vals and "CH2" in row_vals:
+                header_row_idx = row_idx
+                time_col_idx = row_vals.index("TIME")
+                ch2_col_idx = row_vals.index("CH2")
+                break
 
-    for row_idx in range(len(raw_df)):
-        row_vals = [
-            str(val).strip().upper() if pd.notna(val) else ""
-            for val in raw_df.iloc[row_idx].tolist()
-        ]
-        if "TIME" in row_vals and "CH2" in row_vals:
-            header_row_idx = row_idx
-            time_col_idx = row_vals.index("TIME")
-            ch2_col_idx = row_vals.index("CH2")
-            break
+        if header_row_idx is None:
+            raise ValueError(
+                "Could not find a header row containing both 'TIME' and 'CH2' columns."
+            )
 
-    if header_row_idx is None:
-        raise ValueError(
-            "Could not find a header row containing both 'TIME' and 'CH2' columns."
-        )
+        data = raw_df.iloc[header_row_idx + 1 :, [time_col_idx, ch2_col_idx]].copy()
+        data.columns = ["TIME", "CH2"]
 
-    data = raw_df.iloc[header_row_idx + 1 :, [time_col_idx, ch2_col_idx]].copy()
-    data.columns = ["TIME", "CH2"]
     data["TIME"] = pd.to_numeric(data["TIME"], errors="coerce")
     data["CH2"] = pd.to_numeric(data["CH2"], errors="coerce")
     data = data.dropna(subset=["TIME", "CH2"]).reset_index(drop=True)
@@ -396,7 +413,7 @@ class ElectricalPropertiesApp(tk.Tk):
             sig_frame, text="Manual Current", variable=self.sig_mode_var, value="manual", command=self._toggle_sig_mode
         ).grid(row=1, column=0, sticky="w", padx=4, pady=4)
         ttk.Radiobutton(
-            sig_frame, text="Auto-detect Plateaus (Excel / CSV)", variable=self.sig_mode_var, value="excel", command=self._toggle_sig_mode
+            sig_frame, text="Auto-detect Plateaus (CSV / Excel)", variable=self.sig_mode_var, value="excel", command=self._toggle_sig_mode
         ).grid(row=1, column=1, columnspan=2, sticky="w", padx=4, pady=4)
 
         # Manual controls
@@ -407,8 +424,8 @@ class ElectricalPropertiesApp(tk.Tk):
         self.manual_i_unit_cb = ttk.Combobox(sig_frame, textvariable=self.manual_i_unit_var, values=list(CURRENT_TO_A.keys()), width=8, state="readonly")
         self.manual_i_unit_cb.grid(row=2, column=2, sticky="w", padx=4, pady=2)
 
-        # Excel / CSV controls
-        self.browse_btn = ttk.Button(sig_frame, text="Browse Excel / CSV...", command=self._load_signal_file, state="disabled")
+        # CSV / Excel controls
+        self.browse_btn = ttk.Button(sig_frame, text="Browse CSV / Excel...", command=self._load_signal_file, state="disabled")
         self.browse_btn.grid(row=3, column=0, sticky="e", padx=4, pady=2)
         self.excel_path_lbl = ttk.Label(sig_frame, text="No file loaded", foreground="gray")
         self.excel_path_lbl.grid(row=3, column=1, columnspan=2, sticky="w", padx=4, pady=2)
@@ -522,11 +539,11 @@ class ElectricalPropertiesApp(tk.Tk):
 
     def _load_signal_file(self):
         path = filedialog.askopenfilename(
-            title="Select Pyro Measurement File (Excel or CSV)",
+            title="Select Pyro Measurement File (CSV or Excel)",
             filetypes=[
-                ("Excel and CSV files", "*.xlsx *.xls *.csv"),
-                ("Excel files", "*.xlsx *.xls"),
                 ("CSV files", "*.csv"),
+                ("CSV and Excel files", "*.csv *.xlsx *.xls"),
+                ("Excel files", "*.xlsx *.xls"),
                 ("All files", "*.*"),
             ],
         )
@@ -583,7 +600,7 @@ class ElectricalPropertiesApp(tk.Tk):
                 raw_current_a = (val * CURRENT_TO_A[self.manual_i_unit_var.get()]) / amplification
             else:
                 if self.signal_df is None:
-                    raise ValueError("Please load an Excel or CSV measurement file first.")
+                    raise ValueError("Please load a CSV or Excel measurement file first.")
 
                 plateau_info = detect_plateau_difference(
                     self.signal_df["TIME"].to_numpy(),
